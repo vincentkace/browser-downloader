@@ -351,7 +351,7 @@ export function GitPanel({ config }: GitPanelProps) {
           </div>
           <a
             className="secondary-button local-script-link"
-            href="/netfetch-clone-bundle.cmd"
+            href="/netfetch-clone-bundle.py"
             download
           >
             <Download size={17} aria-hidden="true" />
@@ -359,11 +359,11 @@ export function GitPanel({ config }: GitPanelProps) {
           </a>
         </div>
         <pre>
-          <code>{`netfetch-clone-bundle.cmd .\\${exampleBundle}`}</code>
+          <code>{`python netfetch-clone-bundle.py .\\${exampleBundle}`}</code>
         </pre>
         <p>
           指定输出目录和分支：
-          <code>netfetch-clone-bundle.cmd .\repo-develop.bundle .\repo develop</code>
+          <code>python netfetch-clone-bundle.py .\repo-develop.bundle .\repo develop</code>
         </p>
       </div>
 

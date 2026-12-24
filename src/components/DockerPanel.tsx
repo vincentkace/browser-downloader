@@ -3,10 +3,8 @@ import {
   CheckCircle2,
   Container,
   Download,
-  FileCheck2,
   Layers3,
   Play,
-  Save,
   XCircle
 } from "lucide-react";
 import { useRef, useState } from "react";
@@ -56,6 +54,16 @@ function downloadBlob(fileName: string, body: BlobPart, type: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+function downloadStaticFile(url: string, fileName: string): void {
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.style.display = "none";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
 export function DockerPanel({ config }: DockerPanelProps) {
   const [image, setImage] = useState("hello-world:latest");
   const [platform, setPlatform] = useState("linux/amd64");
@@ -63,7 +71,7 @@ export function DockerPanel({ config }: DockerPanelProps) {
   const [resolving, setResolving] = useState(false);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
   const [status, setStatus] = useState(
-    "输入镜像名称并解析元数据；Layer 可由本地脚本直接下载和组装。"
+    "输入镜像名称并解析元数据；随后可一键下载到 Downloads，本地离线整理。"
   );
   const [statusKind, setStatusKind] = useState<
     "info" | "success" | "warning" | "error"
@@ -126,7 +134,7 @@ export function DockerPanel({ config }: DockerPanelProps) {
     abortRef.current?.abort();
   }
 
-  function handleDownloadPlan() {
+  function handleDownloadAll() {
     if (!plan) return;
     const payload = {
       version: 1,
@@ -150,27 +158,10 @@ export function DockerPanel({ config }: DockerPanelProps) {
       JSON.stringify(payload, null, 2),
       "application/json"
     );
-    setStatus("已下载计划 JSON。请同时下载通用组装脚本。");
-    setStatusKind("info");
-  }
-
-  function handleDownloadScript() {
-    const anchor = document.createElement("a");
-    anchor.href = "/assemble-docker.py";
-    anchor.download = "assemble-docker.py";
-    anchor.style.display = "none";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    setStatus("已下载通用组装脚本 assemble-docker.py。");
-    setStatusKind("info");
-  }
-
-  function handleDownloadAllLayers() {
-    if (!plan) return;
+    downloadStaticFile("/assemble-docker.py", "assemble-docker.py");
     triggerNativeLayerDownloads(plan);
     setStatus(
-      `已触发 ${plan.layers.length} 个 Layer 原生下载。若浏览器拦截多文件下载，推荐直接运行本地脚本自动下载。`
+      `已触发 ${plan.layers.length + 2} 个文件下载到 Downloads。浏览器若询问是否允许多文件下载，请选择允许；完成后运行 python assemble-docker.py。`
     );
     setStatusKind("warning");
   }
@@ -179,10 +170,9 @@ export function DockerPanel({ config }: DockerPanelProps) {
     if (!plan) return;
     triggerNativeLayerDownloads(plan, index);
     setStatus(`已触发 Layer ${index + 1} 原生下载。`);
-    setStatusKind("info");
+    setStatusKind("success");
   }
 
-  const planFileName = plan ? `netfetch-docker-${plan.taskId}.json` : "netfetch-docker-<taskId>.json";
   const outputFileName = plan?.fileName || "image.tar";
 
   return (
@@ -194,7 +184,7 @@ export function DockerPanel({ config }: DockerPanelProps) {
         <div>
           <span className="eyebrow">DOCKER IMAGE DOWNLOADER</span>
           <h1 id="docker-heading">Docker Pull</h1>
-          <p>解析镜像元数据，Layer 由本地脚本直连 CDN 下载并组装 TAR</p>
+          <p>解析镜像元数据，一键下载到 Downloads，再由本地 Python 离线整理</p>
         </div>
       </div>
 
@@ -300,43 +290,28 @@ export function DockerPanel({ config }: DockerPanelProps) {
             <button
               type="button"
               className="primary-button"
-              onClick={handleDownloadPlan}
-            >
-              <Save size={17} aria-hidden="true" />
-              下载计划 JSON
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handleDownloadScript}
-            >
-              <FileCheck2 size={17} aria-hidden="true" />
-              下载组装脚本
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handleDownloadAllLayers}
+              onClick={handleDownloadAll}
             >
               <Download size={17} aria-hidden="true" />
-              下载全部 Layer
+              一键下载到 Downloads
             </button>
           </div>
 
           <div className="docker-local-helper">
             <div className="docker-local-helper-head">
               <div>
-                <span className="eyebrow">LOCAL ASSEMBLY</span>
-                <h2>本地组装 Docker TAR</h2>
+                <span className="eyebrow">OFFLINE ASSEMBLY</span>
+                <h2>本地离线整理</h2>
               </div>
-              <span>推荐：脚本直接下载 Layer</span>
+              <span>脚本不联网</span>
             </div>
             <pre>
-              <code>{`python assemble-docker.py --plan .\\${planFileName}\ndocker load -i .\\${outputFileName}`}</code>
+              <code>{`cd $HOME\\Downloads\npython assemble-docker.py\ndocker load -i .\\netfetch-docker-${plan.taskId}\\${outputFileName}`}</code>
             </pre>
             <p>
-              如果已经用浏览器下载了 Layer，可追加：
-              <code> --layers-dir .\\Downloads</code>。脚本会按 SHA-256 自动匹配，不依赖文件名。
+              脚本自动读取 Downloads 中最新的
+              <code>netfetch-docker-*.json</code>，按 SHA-256 匹配 Layer，生成最终 TAR，并把计划与 Layer 整理到
+              <code>netfetch-docker-{plan.taskId}</code>。全部下载文件必须位于 Downloads。
             </p>
           </div>
 

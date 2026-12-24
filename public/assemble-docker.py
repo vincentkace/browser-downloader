@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble a docker-load compatible archive from a NetFetch Docker plan."""
+"""Offline Docker layer organizer and docker-load archive assembler."""
 
 from __future__ import annotations
 
@@ -15,24 +15,35 @@ import shutil
 import sys
 import tarfile
 import tempfile
-import urllib.request
 from pathlib import Path
 from typing import Any
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Download/verify Docker layers and assemble a docker load TAR."
+        description=(
+            "Read Downloads + NetFetch plan, verify local layers, assemble a "
+            "docker load TAR, and organize the result into one folder. "
+            "This script never accesses the network."
+        )
     )
-    parser.add_argument("--plan", required=True, help="NetFetch Docker plan JSON")
     parser.add_argument(
-        "--layers-dir",
-        help="Directory containing browser-downloaded layers (optional)",
+        "--plan",
+        help="NetFetch Docker plan JSON (default: newest netfetch-docker-*.json)",
     )
-    parser.add_argument("--output", help="Output TAR path")
     parser.add_argument(
-        "--proxy",
-        help="HTTP(S) proxy URL, for example http://127.0.0.1:10808",
+        "--downloads-dir",
+        help="Browser Downloads directory (default: ~/Downloads)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        help="Organized output directory (default: Downloads/netfetch-docker-<taskId>)",
+    )
+    parser.add_argument("--output", help="Override final TAR path")
+    parser.add_argument(
+        "--keep-downloads",
+        action="store_true",
+        help="Copy layers instead of moving them out of Downloads",
     )
     return parser.parse_args()
 
@@ -67,68 +78,58 @@ def layer_filename(index: int, digest: str) -> str:
     return f"layer-{index:02d}-{digest[:12]}.bin"
 
 
-def build_download_opener(proxy: str | None) -> urllib.request.OpenerDirector:
-    handlers: list[Any] = []
-    if proxy:
-        handlers.append(
-            urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-        )
-    return urllib.request.build_opener(*handlers)
+def default_downloads_dir() -> Path:
+    return Path.home() / "Downloads"
 
 
-def download_layer(
-    url: str,
-    destination: Path,
-    expected_digest: str,
-    expected_size: int,
-    opener: urllib.request.OpenerDirector,
-) -> None:
-    if not url.startswith("https://"):
-        raise ValueError(f"Refusing non-HTTPS layer URL: {url}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    partial = destination.with_suffix(destination.suffix + ".part")
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "NetFetch-Docker-Assembler/1.0"}
+def find_plan(args: argparse.Namespace, downloads_dir: Path) -> Path:
+    if args.plan:
+        plan = Path(args.plan).expanduser().resolve()
+        if not plan.is_file():
+            raise FileNotFoundError(f"Plan not found: {plan}")
+        return plan
+
+    candidates: list[Path] = []
+    for directory in (
+        Path(__file__).resolve().parent,
+        Path.cwd(),
+        downloads_dir,
+    ):
+        if directory.is_dir():
+            candidates.extend(directory.glob("netfetch-docker-*.json"))
+    candidates = sorted(
+        {candidate.resolve() for candidate in candidates if candidate.is_file()},
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
     )
-    print(f"Downloading {destination.name} ...", flush=True)
-    with opener.open(request, timeout=120) as response, partial.open("wb") as output:
-        while True:
-            chunk = response.read(1024 * 1024)
-            if not chunk:
-                break
-            output.write(chunk)
-    actual_size = partial.stat().st_size
-    if expected_size > 0 and actual_size != expected_size:
-        partial.unlink(missing_ok=True)
-        raise ValueError(
-            f"Layer size mismatch for {destination.name}: "
-            f"expected {expected_size}, got {actual_size}"
+    if not candidates:
+        raise FileNotFoundError(
+            "No netfetch-docker-*.json found. "
+            "Click '一键下载到 Downloads' on the Docker page first, "
+            "or pass --plan <file>."
         )
-    actual_digest = sha256_file(partial)
-    if actual_digest != expected_digest:
-        partial.unlink(missing_ok=True)
-        raise ValueError(
-            f"Layer SHA-256 mismatch for {destination.name}: "
-            f"expected {expected_digest}, got {actual_digest}"
-        )
-    os.replace(partial, destination)
+    return candidates[0]
 
 
 def find_local_layer(
-    layers_dir: Path,
+    search_dirs: list[Path],
     expected_digest: str,
     expected_size: int,
     digest_cache: dict[str, Path],
 ) -> Path | None:
-    if not layers_dir.exists():
-        return None
     if expected_digest in digest_cache:
         return digest_cache[expected_digest]
-    files = [
-        candidate
-        for candidate in layers_dir.iterdir()
-        if candidate.is_file() and not candidate.name.endswith(".part")
-    ]
+    files: list[Path] = []
+    for directory in search_dirs:
+        if directory.is_dir():
+            files.extend(
+                candidate
+                for candidate in directory.iterdir()
+                if candidate.is_file()
+                and not candidate.name.lower().endswith(
+                    (".part", ".crdownload", ".tmp")
+                )
+            )
     preferred = [
         candidate
         for candidate in files
@@ -231,26 +232,31 @@ def is_gzip_layer(path: Path, media_type: str) -> bool:
     lowered = media_type.lower()
     if "zstd" in lowered:
         raise ValueError(
-            f"Layer {path.name} uses zstd compression; install zstandard support "
-            "or use an uncompressed/gzip layer."
+            f"Layer {path.name} uses zstd compression; this offline assembler "
+            "currently supports gzip and uncompressed layers."
         )
     if "gzip" in lowered or lowered.endswith("+gzip"):
         return True
     with path.open("rb") as handle:
-        return handle.read(2) == b"\x1f\x8b"
+        magic = handle.read(4)
+    if magic == b"\x28\xb5\x2f\xfd":
+        raise ValueError(
+            f"Layer {path.name} uses zstd compression; this offline assembler "
+            "currently supports gzip and uncompressed layers."
+        )
+    return magic[:2] == b"\x1f\x8b"
 
 
-def assemble(plan: dict[str, Any], layers_dir: Path, output: Path, proxy: str | None) -> None:
-    layers = plan.get("layers")
-    if not isinstance(layers, list) or not layers:
-        raise ValueError("Plan contains no layers.")
+def assemble_archive(
+    plan: dict[str, Any],
+    layer_paths: list[Path],
+    output: Path,
+) -> None:
+    layers = plan["layers"]
     config_bytes = base64.b64decode(plan["configBytesBase64"])
     config = json.loads(config_bytes.decode("utf-8"))
-    opener = build_download_opener(proxy)
-    digest_cache: dict[str, Path] = {}
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary_output = output.with_suffix(output.suffix + ".part")
-
     try:
         with tarfile.open(temporary_output, "w", format=tarfile.USTAR_FORMAT) as tar:
             add_bytes(tar, "manifest.json", compact_json(plan["archiveManifest"]))
@@ -258,23 +264,7 @@ def assemble(plan: dict[str, Any], layers_dir: Path, output: Path, proxy: str | 
             config_name = f"{digest_hex(plan['configDigest'])}.json"
             add_bytes(tar, config_name, config_bytes)
 
-            for index, layer in enumerate(layers):
-                digest = digest_hex(layer["digest"])
-                expected_size = int(layer.get("size") or 0)
-                local = find_local_layer(
-                    layers_dir, digest, expected_size, digest_cache
-                )
-                if local is None:
-                    local = layers_dir / layer_filename(index, digest)
-                    download_layer(
-                        layer["downloadUrl"],
-                        local,
-                        digest,
-                        expected_size,
-                        opener,
-                    )
-                    digest_cache[digest] = local
-
+            for index, (layer, local) in enumerate(zip(layers, layer_paths)):
                 layer_id = layer["layerId"]
                 parent_id = layers[index - 1]["layerId"] if index else ""
                 add_bytes(tar, f"{layer_id}/VERSION", b"1.0")
@@ -314,25 +304,88 @@ def assemble(plan: dict[str, Any], layers_dir: Path, output: Path, proxy: str | 
         raise
 
 
+def organize_files(
+    plan_path: Path,
+    layer_paths: list[Path],
+    plan: dict[str, Any],
+    output_dir: Path,
+    keep_downloads: bool,
+) -> None:
+    layers_dir = output_dir / "layers"
+    layers_dir.mkdir(parents=True, exist_ok=True)
+    layer_files: list[Path] = []
+    for index, (layer, source) in enumerate(zip(plan["layers"], layer_paths)):
+        digest = digest_hex(layer["digest"])
+        destination = layers_dir / layer_filename(index, digest)
+        if source.resolve() != destination.resolve():
+            if destination.exists():
+                destination.unlink()
+            if keep_downloads:
+                shutil.copy2(source, destination)
+            else:
+                shutil.move(str(source), str(destination))
+        layer_files.append(destination)
+
+    organized_plan = output_dir / "netfetch-plan.json"
+    if plan_path.resolve() != organized_plan.resolve():
+        if organized_plan.exists():
+            organized_plan.unlink()
+        if keep_downloads:
+            shutil.copy2(plan_path, organized_plan)
+        else:
+            shutil.move(str(plan_path), str(organized_plan))
+
+    for source, destination in zip(layer_paths, layer_files):
+        print(f"Layer: {destination}")
+
+
 def main() -> int:
     args = parse_args()
-    plan_path = Path(args.plan).expanduser().resolve()
+    downloads_dir = (
+        Path(args.downloads_dir).expanduser().resolve()
+        if args.downloads_dir
+        else default_downloads_dir().resolve()
+    )
+    if not downloads_dir.is_dir():
+        raise FileNotFoundError(f"Downloads directory not found: {downloads_dir}")
+    plan_path = find_plan(args, downloads_dir)
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    layers = plan.get("layers")
+    if not isinstance(layers, list) or not layers:
+        raise ValueError("Plan contains no layers.")
     task_id = str(plan.get("taskId") or "image")
-    layers_dir = (
-        Path(args.layers_dir).expanduser().resolve()
-        if args.layers_dir
-        else plan_path.parent / f"netfetch-docker-layers-{task_id}"
+    output_dir = (
+        Path(args.output_dir).expanduser().resolve()
+        if args.output_dir
+        else downloads_dir / f"netfetch-docker-{task_id}"
     )
     output = (
         Path(args.output).expanduser().resolve()
         if args.output
-        else plan_path.parent / str(plan.get("fileName") or "image.tar")
+        else output_dir / str(plan.get("fileName") or "image.tar")
     )
+    search_dirs = [output_dir / "layers", downloads_dir, plan_path.parent]
+    digest_cache: dict[str, Path] = {}
+    layer_paths: list[Path] = []
+    for index, layer in enumerate(layers):
+        digest = digest_hex(layer["digest"])
+        expected_size = int(layer.get("size") or 0)
+        local = find_local_layer(
+            search_dirs, digest, expected_size, digest_cache
+        )
+        if local is None:
+            raise FileNotFoundError(
+                f"Layer {index + 1}/{len(layers)} not found in Downloads: "
+                f"{layer_filename(index, digest)} (SHA-256 {digest})"
+            )
+        layer_paths.append(local)
+
+    print("Mode: offline (no network access)")
     print(f"Plan: {plan_path}")
-    print(f"Layers: {layers_dir}")
-    print(f"Output: {output}")
-    assemble(plan, layers_dir, output, args.proxy)
+    print(f"Downloads: {downloads_dir}")
+    print(f"Output folder: {output_dir}")
+    assemble_archive(plan, layer_paths, output)
+    organize_files(plan_path, layer_paths, plan, output_dir, args.keep_downloads)
     print("")
     print(f"Created: {output}")
     print(f"Load with: docker load -i \"{output}\"")
