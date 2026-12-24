@@ -1,0 +1,21 @@
+services:
+  netfetch:
+    build: .
+    ports:
+      - "47821:47821"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 47821
+      ALLOWED_ORIGINS: "*"
+      ALLOWED_REGISTRY_HOSTS: "registry-1.docker.io,ghcr.io,quay.io,gcr.io,registry.k8s.io"
+      ALLOWED_AUTH_HOSTS: "auth.docker.io"
+      API_REQUESTS_PER_MINUTE: "60"
+      MAX_METADATA_BYTES_PER_HOUR: "20971520"
+      MAX_METADATA_RESPONSE_BYTES: "4194304"
+      MAX_CONFIG_BYTES: "2097152"
+      MAX_RESOLVE_TOTAL_BYTES: "8388608"
+      APP_LOGIN_PASSWORD: "${APP_LOGIN_PASSWORD:?APP_LOGIN_PASSWORD is required}"
+      SESSION_SECRET: "${SESSION_SECRET:?SESSION_SECRET is required}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
+      TRUST_PROXY: "${TRUST_PROXY:-0}"
+    restart: unless-stopped

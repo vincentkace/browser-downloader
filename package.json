@@ -1,0 +1,37 @@
+{
+  "name": "netfetch-browser-downloader",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "gateway": "node gateway/server.mjs",
+    "worker:dev": "npm run build && wrangler dev",
+    "worker:typecheck": "tsc -p tsconfig.worker.json --noEmit",
+    "worker:deploy": "npm run build && npm run worker:typecheck && wrangler deploy",
+    "test": "vitest run",
+    "verify": "npm run test && npm run build && npm run worker:typecheck"
+  },
+  "dependencies": {
+    "@isomorphic-git/lightning-fs": "^4.10.3",
+    "buffer": "^6.0.3",
+    "fflate": "^0.8.3",
+    "hash-wasm": "^4.13.0",
+    "isomorphic-git": "^1.43.3",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/react": "^19.0.3",
+    "@types/react-dom": "^19.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8",
+    "wrangler": "^4.177.0"
+  }
+}

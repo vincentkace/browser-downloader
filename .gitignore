@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+.vite/
+coverage/
+.wrangler/
+.dev.vars
+__pycache__/
+*.pyc
