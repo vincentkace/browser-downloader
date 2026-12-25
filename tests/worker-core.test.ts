@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   handleRequest,
   type AuthStore,
@@ -241,5 +241,52 @@ describe("Cloudflare Worker API", () => {
       store
     );
     expect(wrongMethod.status).toBe(405);
+  });
+
+  it("forwards a valid GitHub Basic auth header to the fixed upstream", async () => {
+    const store = new MockAuthStore();
+    const login = await handleRequest(
+      request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password })
+      }),
+      baseEnv,
+      store
+    );
+    const cookie = (login.headers.get("set-cookie") || "").split(";")[0];
+    const originalFetch = globalThis.fetch;
+    const upstreamFetch = vi.fn(async () =>
+      new Response("001e# service=git-upload-pack\n0000", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/x-git-upload-pack-advertisement"
+        }
+      })
+    );
+    globalThis.fetch = upstreamFetch as unknown as typeof fetch;
+    try {
+      const authorization = `Basic ${Buffer.from(
+        "x-access-token:ghp_example"
+      ).toString("base64")}`;
+      const response = await handleRequest(
+        request(
+          "/api/git/smart-http/octocat/Hello-World/info/refs?service=git-upload-pack",
+          {},
+          { Cookie: cookie, Authorization: authorization }
+        ),
+        baseEnv,
+        store
+      );
+      expect(response.status).toBe(200);
+      expect(upstreamFetch).toHaveBeenCalledTimes(1);
+      const [url, init] = upstreamFetch.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe(
+        "https://github.com/octocat/Hello-World.git/info/refs?service=git-upload-pack"
+      );
+      expect(new Headers(init.headers).get("authorization")).toBe(authorization);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

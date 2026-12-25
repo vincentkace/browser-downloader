@@ -1957,7 +1957,12 @@ button:disabled {
   align-items: start;
 }
 
-.clone-branch-field small {
+.clone-token-field {
+  grid-column: 1 / -1;
+}
+
+.clone-branch-field small,
+.clone-token-field small {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;

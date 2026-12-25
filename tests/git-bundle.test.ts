@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import {
   BundlePackWriter,
+  buildGitHubBasicAuthorization,
   buildGitBundleHeader,
   parsePackHeader
 } from "../src/lib/git-bundle";
@@ -10,6 +11,18 @@ const head = "1111111111111111111111111111111111111111";
 const tag = "2222222222222222222222222222222222222222";
 
 describe("Git bundle format", () => {
+  it("builds GitHub Basic auth without exposing a token in browser storage", () => {
+    expect(buildGitHubBasicAuthorization()).toBeNull();
+    const header = buildGitHubBasicAuthorization("ghp_example_token");
+    expect(header?.startsWith("Basic ")).toBe(true);
+    expect(
+      Buffer.from(header!.slice("Basic ".length), "base64").toString("utf8")
+    ).toBe("x-access-token:ghp_example_token");
+    expect(() => buildGitHubBasicAuthorization("bad token")).toThrow(
+      /Token 格式无效/
+    );
+  });
+
   it("builds a v2 bundle header for one branch, tags, and HEAD", () => {
     const header = new TextDecoder().decode(
       buildGitBundleHeader("main", head, [

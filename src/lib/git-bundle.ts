@@ -30,6 +30,7 @@ export interface GitBundleProgress {
 export interface SmartGitBundleOptions {
   url: string;
   branch?: string;
+  token?: string;
   config: TransportConfig;
   signal?: AbortSignal;
   onProgress?: (progress: GitBundleProgress) => void;
@@ -64,6 +65,15 @@ interface PackHeaderInfo {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+export function buildGitHubBasicAuthorization(token?: string): string | null {
+  const value = token?.trim();
+  if (!value) return null;
+  if (value.length > 4096 || /[^\x21-\x7e]/.test(value)) {
+    throw new Error("GitHub Token 格式无效。");
+  }
+  return `Basic ${btoa(`x-access-token:${value}`)}`;
+}
 
 function emit(
   callback: ((progress: GitBundleProgress) => void) | undefined,
@@ -209,6 +219,7 @@ function createSmartHttpClient(
   owner: string,
   repo: string,
   stats: SmartHttpStats,
+  authorization: string | null,
   outerSignal?: AbortSignal
 ): HttpClient {
   const expectedPrefix = `/${owner}/${repo}.git/`;
@@ -255,6 +266,9 @@ function createSmartHttpClient(
       ) {
         headers[normalized] = value;
       }
+    }
+    if (authorization) {
+      headers.authorization = authorization;
     }
 
     stats.requests += 1;
@@ -491,11 +505,13 @@ export async function cloneGitBundleSmart(
   const fsPromises = fs.promises;
   const upstreamUrl = `https://github.com/${owner}/${repo}.git`;
   const stats: SmartHttpStats = { requests: 0, responseBytes: 0 };
+  const authorization = buildGitHubBasicAuthorization(options.token);
   const http = createSmartHttpClient(
     options.config,
     owner,
     repo,
     stats,
+    authorization,
     options.signal
   );
   const startedAt = performance.now();

@@ -25,8 +25,8 @@ Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `gi
 - 默认直接生成标准 Git Bundle v2：Bundle Header + 原始 Pack，不执行 `indexPack()`、逐对象 SHA-1、checkout 或 ZIP 压缩。
 - 下载后可直接执行 `git clone repo.bundle` 或 `git clone -b 分支 repo.bundle`。
 - 页面提供通用 Python 脚本 `netfetch-clone-bundle.py`，离线执行 `git clone` 与 `git fsck --full`。
-- Smart HTTP 遇到 403/429 等错误时，自动回退到 GitHub REST + Raw 兼容重建，并下载包含 `.git` 的 ZIP。
-- REST 回退路径使用共享 isomorphic-git cache，避免重复加载和校验 Pack。
+- Smart HTTP 遇到可恢复错误时最多自动重试 3 次，随后直接报错，不会切换到 REST/SWH 兼容重建。
+- 可填写 GitHub Token 作为 Smart HTTP 的 Basic Auth；Token 仅保存在页面内存，经 Worker 转发给固定 GitHub 上游，不持久化。
 
 ### Docker 镜像
 
@@ -34,6 +34,7 @@ Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `gi
 - 后端解析 Token、Manifest、配置与 Layer 的临时 CDN 地址。
 - Layer 请求使用 `redirect: manual`，后端绝不读取或转发 Layer 正文。
 - 解析完成后，一次点击由浏览器把计划 JSON、`assemble-docker.py` 和全部 Layer 直接下载到 `Downloads`；多文件下载提示需要允许。
+- 页面另提供独立的“下载转换脚本”按钮；同一个 `assemble-docker.py` 通用于所有镜像，不需要针对镜像修改。
 - `assemble-docker.py` 完全不联网，自动扫描 `Downloads` 并按 SHA-256 匹配 Layer，不依赖浏览器最终保存的文件名。
 - 脚本流式校验 Layer、解压 gzip Layer、生成 `docker load` 兼容 TAR，并把计划与 Layer 整理到 `Downloads\netfetch-docker-<taskId>`。
 - 支持多架构索引选择：`linux/amd64`、`linux/arm64`、`linux/arm/v7`、`linux/386`。
@@ -48,10 +49,6 @@ Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `gi
 | --- | --- |
 | `githubtraining/hellogitworld`，原始 Smart HTTP Pack 直接生成 Bundle | 2 次协议请求；1 分支 + 2 Tag；`git bundle verify`、`git clone --branch master`、`git fsck --full` 全部通过 |
 | `isomorphic-git/isomorphic-git`，原始 Smart HTTP Pack 直接生成 Bundle | 2 次协议请求；24.3 MB Pack、534 个 Tag；`git bundle verify`、`git clone --branch main`、`git fsck --full` 全部通过 |
-| `octocat/Hello-World`，无 SWH，REST + Raw 重建 | 14 次 GitHub API、5 次后端元数据、10.9 秒；3 分支 / 5 commits；ZIP 解压后 `git status` 干净，`git fsck --full` 退出 0 |
-| `octocat/Hello-World`，SWH 归档修复 | 28.7 MB SWH 归档由浏览器读取，跳过 4,681 个 PR 项；仅补 5 个对象；9 次 GitHub API、2 次后端元数据；最终 ZIP 3,995 字节，`git fsck --full` 退出 0 |
-| `githubtraining/hellogitworld`，SWH + codeload | 55 commits、10 分支、2 Tag；12/12 refs 与 GitHub 一致；`git fsck --full` 退出 0 |
-| codeload ZIP 本地导入 | 在浏览器中流式解包、计算 Git Blob SHA，并写入 OPFS 对象库 |
 
 ### Docker
 
@@ -131,7 +128,8 @@ Worker 配置位于 `wrangler.toml`，代码位于 `worker/`：
 - `AuthState` Durable Object 保存签名会话和登录失败计数，退出登录后旧 Cookie 立即失效。
 - 密码、会话签名、Git/Docker 请求与响应限制沿用 Node 网关规则。
 - Smart HTTP 模式只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `git-upload-pack`，Pack 以只读流式方式透传，不落盘、不缓存、不提供任意 URL 代理。
-- REST 备用路径与 Docker 模式仍不转发 Git Pack、SWH 归档或 Docker Layer。
+- 可选的 GitHub Token 只作为 Basic Authorization 转发给固定 `github.com` 地址，Worker 不记录、不持久化。
+- Docker 模式不转发 Layer 正文，页面和本地整理脚本均不使用产品后端的任意代理。
 - Workers 免费计划包含每天 100,000 次 Worker 调用、每次 10 ms CPU 和 128 MB 内存；静态资源请求免费且不限量。
 
 本地模拟 Workers 运行时：
@@ -200,10 +198,9 @@ npm run build
 
 ## 当前限制
 
-- GitHub MVP 仅承诺公开仓库；私有仓库尚未解决原始 commit 时区与 `.json` 元数据的稳定获取。
-- SWH 归档可能损坏、落后或尚未生成；增量修复需要 GitHub API 配额。可填写 GitHub Token 提高配额，Token 只保存在页面内存并直接发往 GitHub。
-- codeload ZIP 和 SWH 归档需要用户通过浏览器下载，再在文件选择框中授权页面读取。
-- GitHub LFS 大文件内容、submodule 工作树不在仓库 ZIP 内；保留对应 Git 指针与元数据。
+- GitHub 匿名 Smart HTTP 请求可能因 Cloudflare 共享出口被 403/429 限流；页面不会回退到 REST，可填写 GitHub Token 后重试。
+- GitHub MVP 仅承诺公开仓库；私有仓库即使填写 Token 也尚未列为验收项。
+- GitHub LFS 大文件内容与 submodule 工作树不会自动展开；Bundle 保留原始 Git 对象与指针。
 - OPFS 适配器暂不支持 checkout 符号链接；镜像 Registry 不返回独立 CDN 重定向时不会回退到后端转发。
 - Docker zstd Layer 暂不支持，仅支持 gzip 与未压缩 Layer。
-- 极大仓库仍受 GitHub API 50/60 或 Token 配额、浏览器 OPFS 配额和内存/磁盘限制影响。
+- 极大仓库仍受 GitHub Smart HTTP 限流、浏览器 OPFS 配额和内存/磁盘限制影响。

@@ -295,6 +295,14 @@ export function DockerPanel({ config }: DockerPanelProps) {
               <Download size={17} aria-hidden="true" />
               一键下载到 Downloads
             </button>
+            <a
+              className="secondary-button local-script-link"
+              href="/assemble-docker.py"
+              download
+            >
+              <Download size={17} aria-hidden="true" />
+              下载转换脚本
+            </a>
           </div>
 
           <div className="docker-local-helper">
@@ -306,12 +314,13 @@ export function DockerPanel({ config }: DockerPanelProps) {
               <span>脚本不联网</span>
             </div>
             <pre>
-              <code>{`cd $HOME\\Downloads\npython assemble-docker.py\ndocker load -i .\\netfetch-docker-${plan.taskId}\\${outputFileName}`}</code>
+              <code>{`cd $HOME\\Downloads\n# 默认：自动选择最新计划\npython assemble-docker.py\n# 或指定任意计划 JSON（与上一条二选一）\npython assemble-docker.py --plan .\\netfetch-docker-${plan.taskId}.json\ndocker load -i .\\netfetch-docker-${plan.taskId}\\${outputFileName}`}</code>
             </pre>
             <p>
               脚本自动读取 Downloads 中最新的
               <code>netfetch-docker-*.json</code>，按 SHA-256 匹配 Layer，生成最终 TAR，并把计划与 Layer 整理到
-              <code>netfetch-docker-{plan.taskId}</code>。全部下载文件必须位于 Downloads。
+              <code>netfetch-docker-{plan.taskId}</code>。也可以用
+              <code>--plan</code> 指定任意一份计划 JSON，与默认命令二选一。全部下载文件必须位于 Downloads。
             </p>
           </div>
 

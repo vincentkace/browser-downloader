@@ -211,7 +211,8 @@ function corsResult(request: Request, url: URL, config: RuntimeConfig): CorsResu
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Credentials": "true",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Accept",
+      "Access-Control-Allow-Headers":
+        "Content-Type, Accept, Authorization, Git-Protocol",
       "Access-Control-Max-Age": "600",
       Vary: "Origin"
     }
@@ -1211,6 +1212,16 @@ async function handleGitSmartHttp(
     Accept: "application/json",
     "User-Agent": "git/2.45.0"
   });
+  const suppliedAuthorization = request.headers.get("authorization");
+  if (suppliedAuthorization) {
+    if (
+      suppliedAuthorization.length > 4096 ||
+      !/^Basic [A-Za-z0-9+/]+={0,2}$/i.test(suppliedAuthorization)
+    ) {
+      throw new HttpError(400, "GitHub Authorization 头格式不正确。");
+    }
+    upstreamHeaders.set("Authorization", suppliedAuthorization);
+  }
   const gitProtocol = request.headers.get("git-protocol");
   if (gitProtocol) upstreamHeaders.set("Git-Protocol", gitProtocol);
 
