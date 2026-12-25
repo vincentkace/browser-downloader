@@ -17,7 +17,7 @@ const ALLOWED_ORIGINS = csv(process.env.ALLOWED_ORIGINS || "*");
 const ALLOWED_REGISTRY_HOSTS = new Set(
   csv(
     process.env.ALLOWED_REGISTRY_HOSTS ||
-      "registry-1.docker.io,ghcr.io,quay.io,gcr.io,registry.k8s.io,cube-sandbox-cn.tencentcloudcr.com"
+      "registry-1.docker.io,ghcr.io,quay.io,gcr.io,registry.k8s.io,cube-sandbox-cn.tencentcloudcr.com,cube-sandbox-image.tencentcloudcr.com"
   ).map((value) => value.toLowerCase())
 );
 const ALLOWED_AUTH_HOSTS = new Set(

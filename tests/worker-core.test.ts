@@ -14,7 +14,7 @@ const baseEnv: WorkerEnv = {
   ALLOWED_ORIGINS: "",
   BYDAUTO_GITPUB_ORIGIN: "https://gcyim.byd.com:9443",
   ALLOWED_REGISTRY_HOSTS:
-    "registry-1.docker.io,ghcr.io,quay.io,gcr.io,registry.k8s.io,cube-sandbox-cn.tencentcloudcr.com",
+    "registry-1.docker.io,ghcr.io,quay.io,gcr.io,registry.k8s.io,cube-sandbox-cn.tencentcloudcr.com,cube-sandbox-image.tencentcloudcr.com",
   ALLOWED_AUTH_HOSTS: "auth.docker.io",
   API_REQUESTS_PER_MINUTE: "60",
   MAX_METADATA_BYTES_PER_HOUR: "20971520",

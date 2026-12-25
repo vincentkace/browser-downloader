@@ -29,6 +29,17 @@ describe("parseImageReference", () => {
     expect(parsed.reference).toBe("v0.9.1");
   });
 
+  it("parses the Tencent Cloud TCR sandbox image registry", () => {
+    const parsed = parseImageReference(
+      "cube-sandbox-image.tencentcloudcr.com/cube-sandbox/image:v1"
+    );
+    expect(parsed.registryHost).toBe(
+      "cube-sandbox-image.tencentcloudcr.com"
+    );
+    expect(parsed.repository).toBe("cube-sandbox/image");
+    expect(parsed.reference).toBe("v1");
+  });
+
   it("rejects invalid repository names", () => {
     expect(() => parseImageReference("Bad Name:latest")).toThrow();
     expect(() => parseImageReference("ghcr.io/Team/App:latest")).toThrow();
