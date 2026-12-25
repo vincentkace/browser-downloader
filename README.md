@@ -33,7 +33,7 @@ Worker 只允许已登录用户访问固定的 GitHub 上游和配置好的 `byd
 
 ### Docker 镜像
 
-- 支持公开 Docker Hub、GHCR、Quay、GCR、registry.k8s.io，可通过环境变量扩展 Registry 白名单。
+- 支持公开 Docker Hub、GHCR、Quay、GCR、registry.k8s.io 和腾讯云 TCR 的 `cube-sandbox-cn.tencentcloudcr.com`，可通过环境变量扩展 Registry 白名单。
 - 后端解析 Token、Manifest、配置与 Layer 的临时 CDN 地址。
 - Layer 请求使用 `redirect: manual`，后端绝不读取或转发 Layer 正文。
 - 页面提供独立的“下载转换脚本”按钮；同一个 `assemble-docker.py` 通用于所有镜像，不需要针对镜像修改。
@@ -177,7 +177,7 @@ docker compose up --build -d
 | `PORT` | `47821` | 服务端口 |
 | `ALLOWED_ORIGINS` | `*` | 跨域部署时限制允许的前端 Origin |
 | `BYDAUTO_GITPUB_ORIGIN` | `https://gcyim.byd.com:9443` | Cloudflare Worker 的固定 `bydauto-gitpub` 真实上游 |
-| `ALLOWED_REGISTRY_HOSTS` | 五个公开 Registry | Docker Registry 白名单 |
+| `ALLOWED_REGISTRY_HOSTS` | 六个 Registry（含 `cube-sandbox-cn.tencentcloudcr.com`） | Docker Registry 白名单 |
 | `ALLOWED_AUTH_HOSTS` | `auth.docker.io` | 独立认证服务白名单；Registry 自身域名自动允许 |
 | `API_REQUESTS_PER_MINUTE` | `60` | 每 IP 每分钟 API 请求上限 |
 | `MAX_METADATA_BYTES_PER_HOUR` | `20971520` | 每 IP 每小时累计元数据响应上限 |

@@ -140,7 +140,7 @@ function runtimeConfig(env: WorkerEnv): RuntimeConfig {
     allowedRegistryHosts: new Set(
       csv(
         env.ALLOWED_REGISTRY_HOSTS ||
-          "registry-1.docker.io,ghcr.io,quay.io,gcr.io,registry.k8s.io"
+          "registry-1.docker.io,ghcr.io,quay.io,gcr.io,registry.k8s.io,cube-sandbox-cn.tencentcloudcr.com"
       ).map((host) => host.toLowerCase())
     ),
     allowedAuthHosts: new Set(

@@ -18,6 +18,17 @@ describe("parseImageReference", () => {
     expect(parsed.tag).toBe("latest");
   });
 
+  it("parses the Tencent Cloud TCR sandbox registry", () => {
+    const parsed = parseImageReference(
+      "cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/cube-egress:v0.9.1"
+    );
+    expect(parsed.registryHost).toBe(
+      "cube-sandbox-cn.tencentcloudcr.com"
+    );
+    expect(parsed.repository).toBe("cube-sandbox/cube-egress");
+    expect(parsed.reference).toBe("v0.9.1");
+  });
+
   it("rejects invalid repository names", () => {
     expect(() => parseImageReference("Bad Name:latest")).toThrow();
     expect(() => parseImageReference("ghcr.io/Team/App:latest")).toThrow();
