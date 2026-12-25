@@ -307,8 +307,8 @@ export function DockerPanel({ config }: DockerPanelProps) {
             </pre>
             <p>
               先下载通用转换脚本，再下载待组装镜像。脚本自动读取 Downloads 中最新的
-              <code>netfetch-docker-*.json</code>，按 SHA-256 匹配 Layer，生成最终 TAR，并把计划与 Layer 整理到
-              <code>netfetch-docker-{plan.taskId}</code>。也可以用
+              <code>netfetch-docker-*.json</code>，按 SHA-256 匹配 Layer，生成最终 TAR 到
+              <code>netfetch-docker-{plan.taskId}</code>；成功后删除计划 JSON 与全部原始 Layer，目录中只保留最终 TAR。也可以用
               <code>--plan</code> 指定任意一份计划 JSON，与默认命令二选一。全部下载文件必须位于 Downloads。
             </p>
           </div>

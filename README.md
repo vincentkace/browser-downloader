@@ -36,7 +36,7 @@ Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `gi
 - 页面提供独立的“下载转换脚本”按钮；同一个 `assemble-docker.py` 通用于所有镜像，不需要针对镜像修改。
 - 解析完成后，点击“一键下载待组装镜像”，由浏览器把计划 JSON 和全部 Layer 直接下载到 `Downloads`；多文件下载提示需要允许。
 - `assemble-docker.py` 完全不联网，自动扫描 `Downloads` 并按 SHA-256 匹配 Layer，不依赖浏览器最终保存的文件名。
-- 脚本流式校验 Layer、解压 gzip Layer、生成 `docker load` 兼容 TAR，并把计划与 Layer 整理到 `Downloads\netfetch-docker-<taskId>`。
+- 脚本流式校验 Layer、解压 gzip Layer、生成 `docker load` 兼容 TAR 到 `Downloads\netfetch-docker-<taskId>`；成功后删除计划 JSON 与全部原始 Layer，结果目录只保留最终 TAR。
 - 支持多架构索引选择：`linux/amd64`、`linux/arm64`、`linux/arm/v7`、`linux/386`。
 
 ## 已验证结果
@@ -78,7 +78,7 @@ python assemble-docker.py
 docker load -i .\netfetch-docker-<taskId>\<image>.tar
 ```
 
-`assemble-docker.py` 只读取本地文件，不包含网络请求。它会自动选择 `Downloads` 中最新的 `netfetch-docker-*.json`，也支持用 `--plan`、`--downloads-dir` 和 `--keep-downloads` 手动控制。
+`assemble-docker.py` 只读取本地文件，不包含网络请求。它会自动选择 `Downloads` 中最新的 `netfetch-docker-*.json`，也支持用 `--plan`、`--downloads-dir` 和 `--output-dir` 手动控制。只有 TAR 成功生成后才会删除原始计划和 Layer；组装失败时会保留原始文件以便重试。
 
 ## 本地运行
 

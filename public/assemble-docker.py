@@ -23,7 +23,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Read Downloads + NetFetch plan, verify local layers, assemble a "
-            "docker load TAR, and organize the result into one folder. "
+            "docker load TAR, then delete the raw plan and layer files. "
             "This script never accesses the network."
         )
     )
@@ -40,11 +40,6 @@ def parse_args() -> argparse.Namespace:
         help="Organized output directory (default: Downloads/netfetch-docker-<taskId>)",
     )
     parser.add_argument("--output", help="Override final TAR path")
-    parser.add_argument(
-        "--keep-downloads",
-        action="store_true",
-        help="Copy layers instead of moving them out of Downloads",
-    )
     return parser.parse_args()
 
 
@@ -304,39 +299,24 @@ def assemble_archive(
         raise
 
 
-def organize_files(
+def cleanup_inputs(
     plan_path: Path,
     layer_paths: list[Path],
-    plan: dict[str, Any],
     output_dir: Path,
-    keep_downloads: bool,
 ) -> None:
-    layers_dir = output_dir / "layers"
-    layers_dir.mkdir(parents=True, exist_ok=True)
-    layer_files: list[Path] = []
-    for index, (layer, source) in enumerate(zip(plan["layers"], layer_paths)):
-        digest = digest_hex(layer["digest"])
-        destination = layers_dir / layer_filename(index, digest)
-        if source.resolve() != destination.resolve():
-            if destination.exists():
-                destination.unlink()
-            if keep_downloads:
-                shutil.copy2(source, destination)
-            else:
-                shutil.move(str(source), str(destination))
-        layer_files.append(destination)
+    removed: set[Path] = set()
+    for source in [*layer_paths, plan_path]:
+        resolved = source.resolve()
+        if resolved in removed or not source.exists():
+            continue
+        source.unlink()
+        removed.add(resolved)
+        print(f"Removed: {source}")
 
-    organized_plan = output_dir / "netfetch-plan.json"
-    if plan_path.resolve() != organized_plan.resolve():
-        if organized_plan.exists():
-            organized_plan.unlink()
-        if keep_downloads:
-            shutil.copy2(plan_path, organized_plan)
-        else:
-            shutil.move(str(plan_path), str(organized_plan))
-
-    for source, destination in zip(layer_paths, layer_files):
-        print(f"Layer: {destination}")
+    legacy_layers_dir = output_dir / "layers"
+    if legacy_layers_dir.is_dir() and not any(legacy_layers_dir.iterdir()):
+        legacy_layers_dir.rmdir()
+        print(f"Removed empty folder: {legacy_layers_dir}")
 
 
 def main() -> int:
@@ -385,9 +365,10 @@ def main() -> int:
     print(f"Downloads: {downloads_dir}")
     print(f"Output folder: {output_dir}")
     assemble_archive(plan, layer_paths, output)
-    organize_files(plan_path, layer_paths, plan, output_dir, args.keep_downloads)
+    cleanup_inputs(plan_path, layer_paths, output_dir)
     print("")
     print(f"Created: {output}")
+    print("Raw plan and layer files were deleted.")
     print(f"Load with: docker load -i \"{output}\"")
     return 0
 
