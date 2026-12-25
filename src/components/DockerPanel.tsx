@@ -7,7 +7,7 @@ import {
   Play,
   XCircle
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   prepareNativeDockerPull,
   triggerNativeLayerDownloads
@@ -67,6 +67,16 @@ export function DockerPanel({ config }: DockerPanelProps) {
     "info" | "success" | "warning" | "error"
   >("info");
   const abortRef = useRef<AbortController | null>(null);
+  const layerTimersRef = useRef<number[]>([]);
+
+  function clearLayerTimers(): void {
+    for (const timer of layerTimersRef.current) {
+      window.clearTimeout(timer);
+    }
+    layerTimersRef.current = [];
+  }
+
+  useEffect(() => clearLayerTimers, []);
 
   async function handleResolve(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault();
@@ -79,6 +89,7 @@ export function DockerPanel({ config }: DockerPanelProps) {
     }
     const controller = new AbortController();
     abortRef.current = controller;
+    clearLayerTimers();
     setResolving(true);
     setPlan(null);
     setProgress({ percent: 0, message: "正在解析镜像元数据…" });
@@ -148,15 +159,17 @@ export function DockerPanel({ config }: DockerPanelProps) {
       JSON.stringify(payload, null, 2),
       "application/json"
     );
-    triggerNativeLayerDownloads(plan);
+    clearLayerTimers();
+    layerTimersRef.current = triggerNativeLayerDownloads(plan);
     setStatus(
-      `已触发计划 JSON 与全部 ${plan.layers.length} 个 Layer 下载到 Downloads。浏览器若询问是否允许多文件下载，请选择允许；完成后运行已下载的 assemble-docker.py。`
+      `已下载计划 JSON，并分批触发 ${plan.layers.length} 个 Layer。若只出现 1 个文件（例如 247 B 的最后一个 Layer），请允许本站“自动下载多个文件”后再次点击；完成后运行 assemble-docker.py。`
     );
     setStatusKind("warning");
   }
 
   function handleDownloadLayer(index: number) {
     if (!plan) return;
+    clearLayerTimers();
     triggerNativeLayerDownloads(plan, index);
     setStatus(`已触发 Layer ${index + 1} 原生下载。`);
     setStatusKind("success");
@@ -309,6 +322,11 @@ export function DockerPanel({ config }: DockerPanelProps) {
               先下载通用转换脚本，再下载待组装镜像。脚本自动读取 Downloads 中最新的
               <code>netfetch-docker-*.json</code>，按 SHA-256 匹配 Layer，直接把最终 TAR 写到 Downloads 根目录；成功后删除计划 JSON 与全部原始 Layer。也可以用
               <code>--plan</code> 指定任意一份计划 JSON，与默认命令二选一。全部下载文件必须位于 Downloads。
+            </p>
+            <p>
+              跨域对象存储会忽略浏览器建议文件名，把 Layer 保存为
+              <code>data</code>、<code>data (1)</code> 等；这是正常现象，脚本按 SHA-256 匹配，不依赖文件名。
+              <code>247 B</code> 也可能是镜像真实存在的一个小 Layer，不代表整个镜像只有 247 B。
             </p>
           </div>
 

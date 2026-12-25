@@ -213,10 +213,10 @@ export async function prepareNativeDockerPull(
 
 export function triggerNativeLayerDownloads(
   plan: NativeDockerPlan,
-  onlyIndex?: number
-): void {
-  for (const layer of plan.layers) {
-    if (onlyIndex !== undefined && layer.index !== onlyIndex) continue;
+  onlyIndex?: number,
+  staggerMs = 1200
+): number[] {
+  const trigger = (layer: NativeDockerPlan["layers"][number]) => {
     const anchor = document.createElement("a");
     anchor.href = layer.downloadUrl;
     anchor.download = layer.suggestedName;
@@ -225,7 +225,28 @@ export function triggerNativeLayerDownloads(
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
+  };
+
+  if (onlyIndex !== undefined) {
+    const layer = plan.layers.find((item) => item.index === onlyIndex);
+    if (layer) trigger(layer);
+    return [];
   }
+
+  // Smaller layers complete first; leaving large layers for last keeps active
+  // downloads visible while Chrome's multiple-download prompt is approved.
+  const ordered = [...plan.layers].sort((left, right) => left.size - right.size);
+  const timers: number[] = [];
+  ordered.forEach((layer, position) => {
+    if (position === 0) {
+      trigger(layer);
+      return;
+    }
+    timers.push(
+      window.setTimeout(() => trigger(layer), position * staggerMs)
+    );
+  });
+  return timers;
 }
 
 async function sha256File(

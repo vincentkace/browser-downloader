@@ -39,6 +39,7 @@ Worker 只允许已登录用户访问固定的 GitHub 上游和配置好的 `byd
 - 页面提供独立的“下载转换脚本”按钮；同一个 `assemble-docker.py` 通用于所有镜像，不需要针对镜像修改。
 - 解析完成后，点击“一键下载待组装镜像”，由浏览器把计划 JSON 和全部 Layer 直接下载到 `Downloads`；多文件下载提示需要允许。
 - `assemble-docker.py` 完全不联网，自动扫描 `Downloads` 并按 SHA-256 匹配 Layer，不依赖浏览器最终保存的文件名。
+- 跨域 CDN/对象存储可能让 Layer 显示为 `data`、`data (1)`，且 Chrome 可能拦截连续多文件下载；页面会分批触发 Layer，只出现一个文件时需要允许本站“自动下载多个文件”后再次点击。
 - 脚本流式校验 Layer、解压 gzip Layer、直接生成 `docker load` 兼容 TAR 到 `Downloads` 根目录；成功后删除计划 JSON 与全部原始 Layer。
 - 支持多架构索引选择：`linux/amd64`、`linux/arm64`、`linux/arm/v7`、`linux/386`。
 
