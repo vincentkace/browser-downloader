@@ -36,7 +36,7 @@ Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `gi
 - 页面提供独立的“下载转换脚本”按钮；同一个 `assemble-docker.py` 通用于所有镜像，不需要针对镜像修改。
 - 解析完成后，点击“一键下载待组装镜像”，由浏览器把计划 JSON 和全部 Layer 直接下载到 `Downloads`；多文件下载提示需要允许。
 - `assemble-docker.py` 完全不联网，自动扫描 `Downloads` 并按 SHA-256 匹配 Layer，不依赖浏览器最终保存的文件名。
-- 脚本流式校验 Layer、解压 gzip Layer、生成 `docker load` 兼容 TAR 到 `Downloads\netfetch-docker-<taskId>`；成功后删除计划 JSON 与全部原始 Layer，结果目录只保留最终 TAR。
+- 脚本流式校验 Layer、解压 gzip Layer、直接生成 `docker load` 兼容 TAR 到 `Downloads` 根目录；成功后删除计划 JSON 与全部原始 Layer。
 - 支持多架构索引选择：`linux/amd64`、`linux/arm64`、`linux/arm/v7`、`linux/386`。
 
 ## 已验证结果
@@ -57,7 +57,7 @@ Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `gi
 | `hello-world:latest` / `linux/amd64` | Layer 2,415 字节由浏览器原生下载；后端约 18 KB 元数据；本地生成 18.5 KB TAR；`docker load` 成功并运行 |
 | `alpine:3.20` / `linux/arm64` | Layer 3.90 MB 由浏览器原生下载；生成 9.12 MB TAR；`docker load` 成功，镜像检查为 `arm64 / linux` |
 | `pytorch/pytorch:latest` / `linux/amd64` | 后端仅解析出 5 个临时 URL，总压缩层 3.41 GB；未读取或转发 Layer 正文 |
-| 离线整理脚本模拟 Downloads | 将 Layer 改成无扩展名的随机文件名后仍可按 SHA-256 找到；生成有效 Docker TAR，并移动到统一结果目录 |
+| 离线整理脚本模拟 Downloads | 将 Layer 改成无扩展名的随机文件名后仍可按 SHA-256 找到；直接在 Downloads 生成有效 Docker TAR，并删除原始 JSON 与 Layer |
 
 MVP 说明：项目已实现并验证 OPFS / Web Worker 流式管线。另一次 1.19 GB `huggingface/transformers-pytorch-cpu:latest` 浏览器测试完成了计划解析并下载了前两层，但在 878 MB Layer 上被 Chrome 下载安全确认暂停；没有绕过浏览器安全提示，因此未把完整 GB 组装列为通过项。
 
@@ -75,10 +75,10 @@ Docker 镜像：
 ```powershell
 cd $HOME\Downloads
 python assemble-docker.py
-docker load -i .\netfetch-docker-<taskId>\<image>.tar
+docker load -i .\<image>.tar
 ```
 
-`assemble-docker.py` 只读取本地文件，不包含网络请求。它会自动选择 `Downloads` 中最新的 `netfetch-docker-*.json`，也支持用 `--plan`、`--downloads-dir` 和 `--output-dir` 手动控制。只有 TAR 成功生成后才会删除原始计划和 Layer；组装失败时会保留原始文件以便重试。
+`assemble-docker.py` 只读取本地文件，不包含网络请求。它会自动选择 `Downloads` 中最新的 `netfetch-docker-*.json`，也支持用 `--plan`、`--downloads-dir` 和 `--output` 手动控制。只有 TAR 成功生成后才会删除原始计划和 Layer；组装失败时会保留原始文件以便重试。
 
 ## 本地运行
 

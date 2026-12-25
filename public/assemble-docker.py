@@ -35,10 +35,6 @@ def parse_args() -> argparse.Namespace:
         "--downloads-dir",
         help="Browser Downloads directory (default: ~/Downloads)",
     )
-    parser.add_argument(
-        "--output-dir",
-        help="Organized output directory (default: Downloads/netfetch-docker-<taskId>)",
-    )
     parser.add_argument("--output", help="Override final TAR path")
     return parser.parse_args()
 
@@ -302,21 +298,27 @@ def assemble_archive(
 def cleanup_inputs(
     plan_path: Path,
     layer_paths: list[Path],
-    output_dir: Path,
+    downloads_dir: Path,
 ) -> None:
     removed: set[Path] = set()
+    parent_dirs: set[Path] = set()
     for source in [*layer_paths, plan_path]:
         resolved = source.resolve()
         if resolved in removed or not source.exists():
             continue
+        parent = resolved.parent
+        if parent != downloads_dir:
+            parent_dirs.add(parent)
         source.unlink()
         removed.add(resolved)
         print(f"Removed: {source}")
 
-    legacy_layers_dir = output_dir / "layers"
-    if legacy_layers_dir.is_dir() and not any(legacy_layers_dir.iterdir()):
-        legacy_layers_dir.rmdir()
-        print(f"Removed empty folder: {legacy_layers_dir}")
+    for directory in sorted(
+        parent_dirs, key=lambda item: len(item.parts), reverse=True
+    ):
+        if directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+            print(f"Removed empty folder: {directory}")
 
 
 def main() -> int:
@@ -334,17 +336,21 @@ def main() -> int:
     if not isinstance(layers, list) or not layers:
         raise ValueError("Plan contains no layers.")
     task_id = str(plan.get("taskId") or "image")
-    output_dir = (
-        Path(args.output_dir).expanduser().resolve()
-        if args.output_dir
-        else downloads_dir / f"netfetch-docker-{task_id}"
-    )
+    default_file_name = Path(
+        str(plan.get("fileName") or f"{task_id}.tar")
+    ).name
+    if default_file_name in {"", ".", ".."}:
+        default_file_name = f"{task_id}.tar"
     output = (
         Path(args.output).expanduser().resolve()
         if args.output
-        else output_dir / str(plan.get("fileName") or "image.tar")
+        else downloads_dir / default_file_name
     )
-    search_dirs = [output_dir / "layers", downloads_dir, plan_path.parent]
+    search_dirs = [
+        plan_path.parent / "layers",
+        downloads_dir,
+        plan_path.parent,
+    ]
     digest_cache: dict[str, Path] = {}
     layer_paths: list[Path] = []
     for index, layer in enumerate(layers):
@@ -363,9 +369,9 @@ def main() -> int:
     print("Mode: offline (no network access)")
     print(f"Plan: {plan_path}")
     print(f"Downloads: {downloads_dir}")
-    print(f"Output folder: {output_dir}")
+    print(f"Output TAR: {output}")
     assemble_archive(plan, layer_paths, output)
-    cleanup_inputs(plan_path, layer_paths, output_dir)
+    cleanup_inputs(plan_path, layer_paths, downloads_dir)
     print("")
     print(f"Created: {output}")
     print("Raw plan and layer files were deleted.")
