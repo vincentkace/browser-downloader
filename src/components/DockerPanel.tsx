@@ -54,16 +54,6 @@ function downloadBlob(fileName: string, body: BlobPart, type: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-function downloadStaticFile(url: string, fileName: string): void {
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.style.display = "none";
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-}
-
 export function DockerPanel({ config }: DockerPanelProps) {
   const [image, setImage] = useState("hello-world:latest");
   const [platform, setPlatform] = useState("linux/amd64");
@@ -71,7 +61,7 @@ export function DockerPanel({ config }: DockerPanelProps) {
   const [resolving, setResolving] = useState(false);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
   const [status, setStatus] = useState(
-    "输入镜像名称并解析元数据；随后可一键下载到 Downloads，本地离线整理。"
+    "输入镜像名称并解析元数据；随后可下载待组装镜像，再由本地 Python 离线整理。"
   );
   const [statusKind, setStatusKind] = useState<
     "info" | "success" | "warning" | "error"
@@ -158,10 +148,9 @@ export function DockerPanel({ config }: DockerPanelProps) {
       JSON.stringify(payload, null, 2),
       "application/json"
     );
-    downloadStaticFile("/assemble-docker.py", "assemble-docker.py");
     triggerNativeLayerDownloads(plan);
     setStatus(
-      `已触发 ${plan.layers.length + 2} 个文件下载到 Downloads。浏览器若询问是否允许多文件下载，请选择允许；完成后运行 python assemble-docker.py。`
+      `已触发计划 JSON 与全部 ${plan.layers.length} 个 Layer 下载到 Downloads。浏览器若询问是否允许多文件下载，请选择允许；完成后运行已下载的 assemble-docker.py。`
     );
     setStatusKind("warning");
   }
@@ -184,7 +173,7 @@ export function DockerPanel({ config }: DockerPanelProps) {
         <div>
           <span className="eyebrow">DOCKER IMAGE DOWNLOADER</span>
           <h1 id="docker-heading">Docker Pull</h1>
-          <p>解析镜像元数据，一键下载到 Downloads，再由本地 Python 离线整理</p>
+          <p>解析镜像元数据，一键下载待组装镜像，再由本地 Python 离线整理</p>
         </div>
       </div>
 
@@ -293,7 +282,7 @@ export function DockerPanel({ config }: DockerPanelProps) {
               onClick={handleDownloadAll}
             >
               <Download size={17} aria-hidden="true" />
-              一键下载到 Downloads
+              一键下载待组装镜像
             </button>
             <a
               className="secondary-button local-script-link"
@@ -317,7 +306,7 @@ export function DockerPanel({ config }: DockerPanelProps) {
               <code>{`cd $HOME\\Downloads\n# 默认：自动选择最新计划\npython assemble-docker.py\n# 或指定任意计划 JSON（与上一条二选一）\npython assemble-docker.py --plan .\\netfetch-docker-${plan.taskId}.json\ndocker load -i .\\netfetch-docker-${plan.taskId}\\${outputFileName}`}</code>
             </pre>
             <p>
-              脚本自动读取 Downloads 中最新的
+              先下载通用转换脚本，再下载待组装镜像。脚本自动读取 Downloads 中最新的
               <code>netfetch-docker-*.json</code>，按 SHA-256 匹配 Layer，生成最终 TAR，并把计划与 Layer 整理到
               <code>netfetch-docker-{plan.taskId}</code>。也可以用
               <code>--plan</code> 指定任意一份计划 JSON，与默认命令二选一。全部下载文件必须位于 Downloads。

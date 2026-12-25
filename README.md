@@ -33,8 +33,8 @@ Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `gi
 - 支持公开 Docker Hub、GHCR、Quay、GCR、registry.k8s.io，可通过环境变量扩展 Registry 白名单。
 - 后端解析 Token、Manifest、配置与 Layer 的临时 CDN 地址。
 - Layer 请求使用 `redirect: manual`，后端绝不读取或转发 Layer 正文。
-- 解析完成后，一次点击由浏览器把计划 JSON、`assemble-docker.py` 和全部 Layer 直接下载到 `Downloads`；多文件下载提示需要允许。
-- 页面另提供独立的“下载转换脚本”按钮；同一个 `assemble-docker.py` 通用于所有镜像，不需要针对镜像修改。
+- 页面提供独立的“下载转换脚本”按钮；同一个 `assemble-docker.py` 通用于所有镜像，不需要针对镜像修改。
+- 解析完成后，点击“一键下载待组装镜像”，由浏览器把计划 JSON 和全部 Layer 直接下载到 `Downloads`；多文件下载提示需要允许。
 - `assemble-docker.py` 完全不联网，自动扫描 `Downloads` 并按 SHA-256 匹配 Layer，不依赖浏览器最终保存的文件名。
 - 脚本流式校验 Layer、解压 gzip Layer、生成 `docker load` 兼容 TAR，并把计划与 Layer 整理到 `Downloads\netfetch-docker-<taskId>`。
 - 支持多架构索引选择：`linux/amd64`、`linux/arm64`、`linux/arm/v7`、`linux/386`。
