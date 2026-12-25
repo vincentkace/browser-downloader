@@ -12,6 +12,7 @@ const baseEnv: WorkerEnv = {
   COOKIE_SECURE: "1",
   SESSION_TTL_SECONDS: "43200",
   ALLOWED_ORIGINS: "",
+  BYDAUTO_GITPUB_ORIGIN: "https://gcyim.byd.com:9443",
   ALLOWED_REGISTRY_HOSTS:
     "registry-1.docker.io,ghcr.io,quay.io,gcr.io,registry.k8s.io",
   ALLOWED_AUTH_HOSTS: "auth.docker.io",
@@ -202,7 +203,7 @@ describe("Cloudflare Worker API", () => {
     const store = new MockAuthStore();
     const unauthenticated = await handleRequest(
       request(
-        "/api/git/smart-http/octocat/Hello-World/info/refs?service=git-upload-pack"
+        "/api/git/smart-http/github/octocat/Hello-World/info/refs?service=git-upload-pack"
       ),
       baseEnv,
       store
@@ -222,7 +223,7 @@ describe("Cloudflare Worker API", () => {
 
     const receivePack = await handleRequest(
       request(
-        "/api/git/smart-http/octocat/Hello-World/info/refs?service=git-receive-pack",
+        "/api/git/smart-http/github/octocat/Hello-World/info/refs?service=git-receive-pack",
         {},
         { Cookie: cookie }
       ),
@@ -233,7 +234,7 @@ describe("Cloudflare Worker API", () => {
 
     const wrongMethod = await handleRequest(
       request(
-        "/api/git/smart-http/octocat/Hello-World/git-upload-pack",
+        "/api/git/smart-http/github/octocat/Hello-World/git-upload-pack",
         { method: "GET" },
         { Cookie: cookie }
       ),
@@ -271,7 +272,7 @@ describe("Cloudflare Worker API", () => {
       ).toString("base64")}`;
       const response = await handleRequest(
         request(
-          "/api/git/smart-http/octocat/Hello-World/info/refs?service=git-upload-pack",
+          "/api/git/smart-http/github/octocat/Hello-World/info/refs?service=git-upload-pack",
           {},
           { Cookie: cookie, Authorization: authorization }
         ),
@@ -285,6 +286,57 @@ describe("Cloudflare Worker API", () => {
         "https://github.com/octocat/Hello-World.git/info/refs?service=git-upload-pack"
       );
       expect(new Headers(init.headers).get("authorization")).toBe(authorization);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("routes bydauto-gitpub Smart HTTP to the configured HTTPS upstream", async () => {
+    const store = new MockAuthStore();
+    const login = await handleRequest(
+      request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password })
+      }),
+      baseEnv,
+      store
+    );
+    const cookie = (login.headers.get("set-cookie") || "").split(";")[0];
+    const originalFetch = globalThis.fetch;
+    const upstreamFetch = vi.fn(async () =>
+      new Response("Unauthorized\n", {
+        status: 401,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "WWW-Authenticate": 'Basic realm="."'
+        }
+      })
+    );
+    globalThis.fetch = upstreamFetch as unknown as typeof fetch;
+    try {
+      const authorization = `Basic ${Buffer.from("user:secret").toString(
+        "base64"
+      )}`;
+      const response = await handleRequest(
+        request(
+          "/api/git/smart-http/bydauto/ke.jinhong/portal-client-tauri/info/refs?service=git-upload-pack",
+          {},
+          { Cookie: cookie, Authorization: authorization }
+        ),
+        baseEnv,
+        store
+      );
+      expect(response.status).toBe(401);
+      expect(response.headers.get("x-netfetch-upstream")).toBe("bydauto");
+      expect(upstreamFetch).toHaveBeenCalledTimes(1);
+      const [url, init] = upstreamFetch.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe(
+        "https://gcyim.byd.com:9443/ke.jinhong/portal-client-tauri.git/info/refs?service=git-upload-pack"
+      );
+      expect(new Headers(init.headers).get("authorization")).toBe(
+        authorization
+      );
     } finally {
       globalThis.fetch = originalFetch;
     }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import {
   BundlePackWriter,
+  buildGitBasicAuthorization,
   buildGitHubBasicAuthorization,
   buildGitBundleHeader,
   parsePackHeader
@@ -11,6 +12,14 @@ const head = "1111111111111111111111111111111111111111";
 const tag = "2222222222222222222222222222222222222222";
 
 describe("Git bundle format", () => {
+  it("builds UTF-8 Git Basic auth for custom Git hosts", () => {
+    const header = buildGitBasicAuthorization("portal-user", "密码123");
+    expect(header.startsWith("Basic ")).toBe(true);
+    expect(
+      Buffer.from(header.slice("Basic ".length), "base64").toString("utf8")
+    ).toBe("portal-user:密码123");
+  });
+
   it("builds GitHub Basic auth without exposing a token in browser storage", () => {
     expect(buildGitHubBasicAuthorization()).toBeNull();
     const header = buildGitHubBasicAuthorization("ghp_example_token");

@@ -4,6 +4,7 @@ export interface WorkerEnv {
   SESSION_TTL_SECONDS?: string;
   COOKIE_SECURE?: string;
   ALLOWED_ORIGINS?: string;
+  BYDAUTO_GITPUB_ORIGIN?: string;
   ALLOWED_REGISTRY_HOSTS?: string;
   ALLOWED_AUTH_HOSTS?: string;
   API_REQUESTS_PER_MINUTE?: string;
@@ -34,6 +35,7 @@ interface RuntimeConfig {
   sessionTtlSeconds: number;
   cookieSecure: boolean;
   allowedOrigins: string[];
+  bydautoOrigin: string | null;
   allowedRegistryHosts: Set<string>;
   allowedAuthHosts: Set<string>;
   requestsPerMinute: number;
@@ -97,6 +99,31 @@ function isTruthy(value: string | undefined, fallback: boolean): boolean {
   return ["1", "true", "yes"].includes(value.toLowerCase());
 }
 
+function normalizeBydautoOrigin(value: string | undefined): string | null {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return null;
+  let origin: URL;
+  try {
+    origin = new URL(trimmed);
+  } catch {
+    throw new HttpError(500, "BYDAUTO_GITPUB_ORIGIN 不是有效 URL。");
+  }
+  if (
+    origin.protocol !== "https:" ||
+    origin.username ||
+    origin.password ||
+    origin.pathname !== "/" ||
+    origin.search ||
+    origin.hash
+  ) {
+    throw new HttpError(
+      500,
+      "BYDAUTO_GITPUB_ORIGIN 必须是固定 HTTPS Origin，例如 https://gcyim.byd.com:9443。"
+    );
+  }
+  return origin.origin;
+}
+
 function runtimeConfig(env: WorkerEnv): RuntimeConfig {
   const password = env.APP_LOGIN_PASSWORD || "";
   const sessionSecret = env.SESSION_SECRET || "";
@@ -109,6 +136,7 @@ function runtimeConfig(env: WorkerEnv): RuntimeConfig {
     sessionTtlSeconds: positiveInt(env.SESSION_TTL_SECONDS, 12 * 60 * 60),
     cookieSecure: isTruthy(env.COOKIE_SECURE, true),
     allowedOrigins: csv(env.ALLOWED_ORIGINS),
+    bydautoOrigin: normalizeBydautoOrigin(env.BYDAUTO_GITPUB_ORIGIN),
     allowedRegistryHosts: new Set(
       csv(
         env.ALLOWED_REGISTRY_HOSTS ||
@@ -213,6 +241,7 @@ function corsResult(request: Request, url: URL, config: RuntimeConfig): CorsResu
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       "Access-Control-Allow-Headers":
         "Content-Type, Accept, Authorization, Git-Protocol",
+      "Access-Control-Expose-Headers": "X-NetFetch-Upstream",
       "Access-Control-Max-Age": "600",
       Vary: "Origin"
     }
@@ -1189,22 +1218,34 @@ async function handleCommitMeta(
 }
 
 const SMART_HTTP_PATH =
-  /^\/api\/git\/smart-http\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/(info\/refs|git-upload-pack)$/;
+  /^\/api\/git\/smart-http\/(?:(github|bydauto)\/)?([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/(info\/refs|git-upload-pack)$/;
 
 async function handleGitSmartHttp(
   request: Request,
   url: URL,
   match: RegExpMatchArray,
+  config: RuntimeConfig,
   corsHeaders: Record<string, string>
 ): Promise<Response> {
-  const [, owner, repo, operation] = match;
-  const normalizedRepo =
-    url.searchParams.get("repo") || repo.replace(/\.git$/i, "");
+  const [, explicitProvider, owner, repo, operation] = match;
+  const provider = explicitProvider || "github";
+  const normalizedRepo = repo.replace(/\.git$/i, "");
+  if (!/^[A-Za-z0-9_.-]{1,100}$/.test(owner)) {
+    throw new HttpError(400, "仓库所有者格式不正确。");
+  }
   if (!/^[A-Za-z0-9_.-]{1,100}$/.test(normalizedRepo)) {
     throw new HttpError(400, "仓库名称格式不正确。");
   }
   const method = request.method.toUpperCase();
-  const repositoryUrl = `https://github.com/${owner}/${normalizedRepo}.git`;
+  let repositoryUrl: string;
+  if (provider === "github") {
+    repositoryUrl = `https://github.com/${owner}/${normalizedRepo}.git`;
+  } else {
+    if (!config.bydautoOrigin) {
+      throw new HttpError(503, "BYDAUTO_GITPUB_ORIGIN 尚未配置。");
+    }
+    repositoryUrl = `${config.bydautoOrigin}/${owner}/${normalizedRepo}.git`;
+  }
   let upstreamUrl: string;
   let upstreamMethod: string;
   let upstreamBody: Uint8Array | undefined;
@@ -1218,7 +1259,7 @@ async function handleGitSmartHttp(
       suppliedAuthorization.length > 4096 ||
       !/^Basic [A-Za-z0-9+/]+={0,2}$/i.test(suppliedAuthorization)
     ) {
-      throw new HttpError(400, "GitHub Authorization 头格式不正确。");
+      throw new HttpError(400, "Git Authorization 头格式不正确。");
     }
     upstreamHeaders.set("Authorization", suppliedAuthorization);
   }
@@ -1276,7 +1317,7 @@ async function handleGitSmartHttp(
     }
     throw new HttpError(
       502,
-      `GitHub Smart HTTP 请求失败：${error instanceof Error ? error.message : String(error)}`
+      `Git Smart HTTP 请求失败：${error instanceof Error ? error.message : String(error)}`
     );
   }
 
@@ -1285,6 +1326,7 @@ async function handleGitSmartHttp(
   const contentLength = upstream.headers.get("content-length");
   if (contentType) responseHeaders.set("Content-Type", contentType);
   if (contentLength) responseHeaders.set("Content-Length", contentLength);
+  responseHeaders.set("X-NetFetch-Upstream", provider);
   responseHeaders.set("Cache-Control", "no-store");
   responseHeaders.set("X-Content-Type-Options", "nosniff");
   responseHeaders.set("X-Frame-Options", "DENY");
@@ -1461,6 +1503,7 @@ export async function handleRequest(
         request,
         url,
         smartHttpMatch,
+        config,
         cors.headers
       );
     }

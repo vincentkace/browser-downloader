@@ -1961,6 +1961,21 @@ button:disabled {
   grid-column: 1 / -1;
 }
 
+.clone-credential-fields {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.clone-credential-fields > small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .clone-branch-field small,
 .clone-token-field small {
   color: var(--muted);
@@ -2311,6 +2326,10 @@ button:disabled {
   }
 
   .clone-form {
+    grid-template-columns: 1fr;
+  }
+
+  .clone-credential-fields {
     grid-template-columns: 1fr;
   }
 

@@ -8,16 +8,19 @@ Cloudflare Worker 只代理 Git Smart HTTP 协议并流式透传 Pack，不解�
 浏览器
   ├── GET info/refs ─────────────────────── Cloudflare Worker ── GitHub
   ├── POST git-upload-pack ──────────────── Cloudflare Worker ── GitHub
+  │                                                    └───────── bydauto-gitpub
   └── 流式写入 OPFS + Pack SHA-1 校验 ───── 浏览器原生下载 .bundle
 ```
 
-Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `git-upload-pack`，不存在任意 URL 代理接口。
+Worker 只允许已登录用户访问固定的 GitHub 上游和配置好的 `bydauto-gitpub` 上游，不存在任意 URL 代理接口。
 
 ## 功能
 
-### Git 完整仓库
+### GitHub 与 bydauto-gitpub
 
 - 支持 `https://github.com/owner/repo.git`。
+- `bydauto-gitpub` 页面接受 `https://gcyim.byd.com:9443/owner/repo`，也接受用户浏览器可访问的 `http://183.238.10.188:9443/owner/repo` 路径；Worker 只提取 `owner/repo`，固定连接真实 HTTPS 上游 `https://gcyim.byd.com:9443`。
+- `bydauto-gitpub` 使用 Git HTTPS Basic Auth：用户输入 Git 用户名与密码/访问令牌，凭据只保存在页面内存，经 Worker 转发给固定上游，不持久化，也不复用浏览器登录 Cookie。
 - 默认使用 Git Smart HTTP，仅需 2 个 Git 协议请求：`info/refs` 与 `git-upload-pack`。
 - 分支留空时通过远程 `HEAD` 自动识别默认分支；填写时只请求该分支。
 - 自动包含全部 Tag，不请求其他分支；全部 Tag 可能引入其他分支上的历史对象。
@@ -49,6 +52,7 @@ Worker 只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `gi
 | --- | --- |
 | `githubtraining/hellogitworld`，原始 Smart HTTP Pack 直接生成 Bundle | 2 次协议请求；1 分支 + 2 Tag；`git bundle verify`、`git clone --branch master`、`git fsck --full` 全部通过 |
 | `isomorphic-git/isomorphic-git`，原始 Smart HTTP Pack 直接生成 Bundle | 2 次协议请求；24.3 MB Pack、534 个 Tag；`git bundle verify`、`git clone --branch main`、`git fsck --full` 全部通过 |
+| Cloudflare Worker 到 `gcyim.byd.com:9443` 上游连通性 | 实测收到 Git Smart HTTP 的 `401 Unauthorized` 与 `Basic` 认证挑战，证明 Worker 可连接真实 HTTPS 上游，浏览器无需直连该域名 |
 
 ### Docker
 
@@ -127,8 +131,9 @@ Worker 配置位于 `wrangler.toml`，代码位于 `worker/`：
 - `/api/*` 交给 Worker；静态页面由免费的 Static Assets 直接提供。
 - `AuthState` Durable Object 保存签名会话和登录失败计数，退出登录后旧 Cookie 立即失效。
 - 密码、会话签名、Git/Docker 请求与响应限制沿用 Node 网关规则。
-- Smart HTTP 模式只允许已登录用户访问固定 GitHub 仓库的 `info/refs` 与 `git-upload-pack`，Pack 以只读流式方式透传，不落盘、不缓存、不提供任意 URL 代理。
-- 可选的 GitHub Token 只作为 Basic Authorization 转发给固定 `github.com` 地址，Worker 不记录、不持久化。
+- Smart HTTP 模式只允许已登录用户访问固定的 `github.com` 或 `BYDAUTO_GITPUB_ORIGIN` 上游，Pack 以只读流式方式透传，不落盘、不缓存、不提供任意 URL 代理。
+- GitHub Token 或 `bydauto-gitpub` 用户名/密码只作为 Basic Authorization 转发给固定上游，Worker 不记录、不持久化。
+- `BYDAUTO_GITPUB_ORIGIN` 在 `wrangler.toml` 中固定为 `https://gcyim.byd.com:9443`；前端传入的 FRP 地址不会成为 Worker 的请求目标。
 - Docker 模式不转发 Layer 正文，页面和本地整理脚本均不使用产品后端的任意代理。
 - Workers 免费计划包含每天 100,000 次 Worker 调用、每次 10 ms CPU 和 128 MB 内存；静态资源请求免费且不限量。
 
@@ -171,6 +176,7 @@ docker compose up --build -d
 | `HOST` | `127.0.0.1` | 监听地址，Docker 中为 `0.0.0.0` |
 | `PORT` | `47821` | 服务端口 |
 | `ALLOWED_ORIGINS` | `*` | 跨域部署时限制允许的前端 Origin |
+| `BYDAUTO_GITPUB_ORIGIN` | `https://gcyim.byd.com:9443` | Cloudflare Worker 的固定 `bydauto-gitpub` 真实上游 |
 | `ALLOWED_REGISTRY_HOSTS` | 五个公开 Registry | Docker Registry 白名单 |
 | `ALLOWED_AUTH_HOSTS` | `auth.docker.io` | 独立认证服务白名单；Registry 自身域名自动允许 |
 | `API_REQUESTS_PER_MINUTE` | `60` | 每 IP 每分钟 API 请求上限 |
@@ -200,6 +206,7 @@ npm run build
 
 - GitHub 匿名 Smart HTTP 请求可能因 Cloudflare 共享出口被 403/429 限流；页面不会回退到 REST，可填写 GitHub Token 后重试。
 - GitHub MVP 仅承诺公开仓库；私有仓库即使填写 Token 也尚未列为验收项。
+- `bydauto-gitpub` 仓库需要填写可用的 Git HTTPS 用户名与密码/访问令牌；如果服务端启用双因素认证，应使用访问令牌代替账户密码。
 - GitHub LFS 大文件内容与 submodule 工作树不会自动展开；Bundle 保留原始 Git 对象与指针。
 - OPFS 适配器暂不支持 checkout 符号链接；镜像 Registry 不返回独立 CDN 重定向时不会回退到后端转发。
 - Docker zstd Layer 暂不支持，仅支持 gzip 与未压缩 Layer。

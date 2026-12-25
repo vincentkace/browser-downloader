@@ -21,7 +21,7 @@ type AuthState =
   | { state: "locked" }
   | { state: "error"; message: string };
 
-type TabId = "git" | "docker";
+type TabId = "github" | "bydauto" | "docker";
 
 export default function App() {
   const [backendUrl, setBackendUrl] = usePersistentState<string>(
@@ -33,7 +33,7 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
-  const [tab, setTab] = useState<TabId>("git");
+  const [tab, setTab] = useState<TabId>("github");
 
   const config = useMemo<TransportConfig>(
     () => ({ backendUrl }),
@@ -218,12 +218,22 @@ export default function App() {
           <button
             type="button"
             role="tab"
-            aria-selected={tab === "git"}
-            className={tab === "git" ? "active" : ""}
-            onClick={() => setTab("git")}
+            aria-selected={tab === "github"}
+            className={tab === "github" ? "active" : ""}
+            onClick={() => setTab("github")}
           >
             <GitBranch size={17} aria-hidden="true" />
-            Git Clone
+            GitHub
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "bydauto"}
+            className={tab === "bydauto" ? "active" : ""}
+            onClick={() => setTab("bydauto")}
+          >
+            <Server size={17} aria-hidden="true" />
+            bydauto-gitpub
           </button>
           <button
             type="button"
@@ -248,11 +258,11 @@ export default function App() {
         </button>
       </header>
 
-      <main className={tab === "git" ? "clone-page-shell" : "page-shell"}>
-        {tab === "git" ? (
-          <GitPanel config={config} />
-        ) : (
+      <main className={tab === "docker" ? "page-shell" : "clone-page-shell"}>
+        {tab === "docker" ? (
           <DockerPanel config={config} />
+        ) : (
+          <GitPanel key={tab} provider={tab} config={config} />
         )}
       </main>
     </div>

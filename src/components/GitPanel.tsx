@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
+  BYDAUTO_UPSTREAM_ORIGIN,
   clearGitBundleCache,
   cloneGitBundleSmart,
   cleanupGitBundle,
@@ -23,10 +24,13 @@ import { formatBytes } from "../lib/format";
 import type { TransportConfig } from "../lib/types";
 
 interface GitPanelProps {
+  provider: "github" | "bydauto";
   config: TransportConfig;
 }
 
 const MAX_SMART_HTTP_ATTEMPTS = 3;
+const BYDAUTO_DEFAULT_REPO =
+  "http://183.238.10.188:9443/ke.jinhong/portal-client-tauri";
 
 function formatDuration(milliseconds: number): string {
   const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
@@ -75,7 +79,25 @@ function isRetryableSmartHttpError(error: unknown): boolean {
   );
 }
 
-function withTokenHint(message: string): string {
+function withCredentialHint(
+  message: string,
+  provider: "github" | "bydauto"
+): string {
+  if (provider === "bydauto") {
+    if (/\b401\b/.test(message)) {
+      return `${message}。请填写并检查 bydauto-gitpub 用户名和密码/访问令牌`;
+    }
+    if (/\b403\b/.test(message)) {
+      return `${message}。请检查该账号是否有仓库读取权限`;
+    }
+    if (/\b404\b/.test(message)) {
+      return `${message}。请确认仓库路径和账号权限`;
+    }
+    if (/429|rate limit|限流/i.test(message)) {
+      return `${message}。请稍后重试`;
+    }
+    return message;
+  }
   if (/\b401\b/.test(message)) {
     return `${message}。请检查 GitHub Token 是否有效`;
   }
@@ -108,15 +130,21 @@ function waitForRetry(milliseconds: number, signal: AbortSignal): Promise<void> 
   });
 }
 
-export function GitPanel({ config }: GitPanelProps) {
+export function GitPanel({ provider, config }: GitPanelProps) {
+  const isBydauto = provider === "bydauto";
+  const providerLabel = isBydauto ? "bydauto-gitpub" : "GitHub";
   const [repoUrl, setRepoUrl] = useState(
-    "https://github.com/isomorphic-git/isomorphic-git"
+    isBydauto
+      ? BYDAUTO_DEFAULT_REPO
+      : "https://github.com/isomorphic-git/isomorphic-git"
   );
   const [branch, setBranch] = useState("");
   const [githubToken, setGithubToken] = useState("");
+  const [bydautoUsername, setBydautoUsername] = useState("");
+  const [bydautoPassword, setBydautoPassword] = useState("");
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState(
-    "仅使用 Git Smart HTTP。分支留空时自动识别默认分支，并始终包含全部 Tag。"
+    `仅使用 ${providerLabel} Smart HTTP。分支留空时自动识别默认分支，并始终包含全部 Tag。`
   );
   const [statusKind, setStatusKind] = useState<
     "info" | "success" | "warning" | "error"
@@ -158,8 +186,17 @@ export function GitPanel({ config }: GitPanelProps) {
     const url = repoUrl.trim();
     const requestedBranch = branch.trim();
     const token = githubToken.trim() || undefined;
+    const username = bydautoUsername.trim();
+    const password = bydautoPassword;
     if (!url) {
-      setStatus("请填写 GitHub 仓库地址。");
+      setStatus(`请填写 ${providerLabel} 仓库地址。`);
+      setStatusKind("error");
+      return;
+    }
+    if (isBydauto && Boolean(username) !== Boolean(password)) {
+      setStatus(
+        "认证输入不完整：bydauto-gitpub 用户名和密码/访问令牌需要同时填写。"
+      );
       setStatusKind("error");
       return;
     }
@@ -185,7 +222,10 @@ export function GitPanel({ config }: GitPanelProps) {
           result = await cloneGitBundleSmart({
             url,
             branch: requestedBranch || undefined,
-            token,
+            provider,
+            token: isBydauto ? undefined : token,
+            username: isBydauto ? username : undefined,
+            password: isBydauto ? password : undefined,
             config,
             signal: controller.signal,
             onProgress: (update) => {
@@ -205,7 +245,10 @@ export function GitPanel({ config }: GitPanelProps) {
             const attempts =
               attempt > 1 ? `连续 ${attempt} 次尝试后失败` : "失败";
             throw new Error(
-              `Smart HTTP ${attempts}：${withTokenHint(message)}`
+              `Smart HTTP ${attempts}：${withCredentialHint(
+                message,
+                provider
+              )}`
             );
           }
           const delayMs = attempt * 1000;
@@ -271,21 +314,33 @@ export function GitPanel({ config }: GitPanelProps) {
           <Archive size={24} />
         </div>
         <div>
-          <span className="eyebrow">GIT REPOSITORY DOWNLOADER</span>
-          <h1 id="clone-heading">NetFetch</h1>
-          <p>仅使用 Git Smart HTTP，直接流式生成标准 Bundle</p>
+          <span className="eyebrow">
+            {isBydauto ? "BYDAUTO-GITPUB SMART HTTP" : "GITHUB SMART HTTP"}
+          </span>
+          <h1 id="clone-heading">{providerLabel}</h1>
+          <p>
+            {isBydauto
+              ? `浏览器只连接 Cloudflare Worker，由 Worker 固定连接 ${BYDAUTO_UPSTREAM_ORIGIN}`
+              : "仅使用 Git Smart HTTP，直接流式生成标准 Bundle"}
+          </p>
         </div>
       </div>
 
       <form className="clone-form" onSubmit={handleClone}>
         <div className="field-group">
-          <label htmlFor="clone-repo-url">Git 仓库地址</label>
+          <label htmlFor="clone-repo-url">
+            {isBydauto ? "bydauto-gitpub 仓库地址" : "GitHub 仓库地址"}
+          </label>
           <input
             id="clone-repo-url"
             type="url"
             value={repoUrl}
             onChange={(event) => setRepoUrl(event.target.value)}
-            placeholder="https://github.com/owner/repo"
+            placeholder={
+              isBydauto
+                ? "http://183.238.10.188:9443/owner/repo"
+                : "https://github.com/owner/repo"
+            }
             autoComplete="url"
             spellCheck={false}
             disabled={running}
@@ -306,24 +361,64 @@ export function GitPanel({ config }: GitPanelProps) {
           />
           <small>自动包含全部 Tag，并保留所选分支的完整提交历史。</small>
         </div>
-        <div className="field-group clone-token-field">
-          <label htmlFor="github-token">
-            GitHub Token（可选，用于避免匿名限流）
-          </label>
-          <input
-            id="github-token"
-            type="password"
-            value={githubToken}
-            onChange={(event) => setGithubToken(event.target.value)}
-            placeholder="ghp_... 或 github_pat_..."
-            autoComplete="off"
-            spellCheck={false}
-            disabled={running}
-          />
-          <small>
-            仅保存在当前页面内存，经 Cloudflare Worker 转发给 GitHub，不会持久化；Smart HTTP 失败时最多重试 3 次，不会切换到 REST 重建。
-          </small>
-        </div>
+        {isBydauto ? (
+          <div className="clone-credential-fields">
+            <div className="field-group">
+              <label htmlFor="bydauto-username">bydauto-gitpub 用户名</label>
+              <input
+                id="bydauto-username"
+                type="text"
+                value={bydautoUsername}
+                onChange={(event) =>
+                  setBydautoUsername(event.target.value)
+                }
+                placeholder="Git HTTPS 用户名"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={running}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="bydauto-password">
+                密码 / 访问令牌
+              </label>
+              <input
+                id="bydauto-password"
+                type="password"
+                value={bydautoPassword}
+                onChange={(event) =>
+                  setBydautoPassword(event.target.value)
+                }
+                placeholder="密码或访问令牌"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={running}
+              />
+            </div>
+            <small>
+              可粘贴浏览器能访问的 FRP 地址；浏览器只连接 NetFetch Worker，Worker 固定连接真实 HTTPS 上游。凭据仅保存在当前页面内存并作为 Basic Auth 转发，不持久化。
+            </small>
+          </div>
+        ) : (
+          <div className="field-group clone-token-field">
+            <label htmlFor="github-token">
+              GitHub Token（可选，用于避免匿名限流）
+            </label>
+            <input
+              id="github-token"
+              type="password"
+              value={githubToken}
+              onChange={(event) => setGithubToken(event.target.value)}
+              placeholder="ghp_... 或 github_pat_..."
+              autoComplete="off"
+              spellCheck={false}
+              disabled={running}
+            />
+            <small>
+              仅保存在当前页面内存，经 Cloudflare Worker 转发给 GitHub，不会持久化；Smart HTTP 失败时最多重试 3 次，不会切换到 REST 重建。
+            </small>
+          </div>
+        )}
 
         <div className="clone-actions">
           <button

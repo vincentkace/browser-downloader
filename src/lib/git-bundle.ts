@@ -30,7 +30,10 @@ export interface GitBundleProgress {
 export interface SmartGitBundleOptions {
   url: string;
   branch?: string;
+  provider?: "github" | "bydauto";
   token?: string;
+  username?: string;
+  password?: string;
   config: TransportConfig;
   signal?: AbortSignal;
   onProgress?: (progress: GitBundleProgress) => void;
@@ -65,6 +68,38 @@ interface PackHeaderInfo {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+export const BYDAUTO_UPSTREAM_ORIGIN = "https://gcyim.byd.com:9443";
+const BYDAUTO_INPUT_HOSTS = new Set([
+  "gcyim.byd.com:9443",
+  "183.238.10.188:9443"
+]);
+
+function base64Utf8(value: string): string {
+  const bytes = encoder.encode(value);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(
+      ...bytes.subarray(offset, offset + chunkSize)
+    );
+  }
+  return btoa(binary);
+}
+
+export function buildGitBasicAuthorization(
+  username: string,
+  password: string
+): string {
+  const user = username.trim();
+  if (!user) throw new Error("Git 用户名不能为空。");
+  if (user.includes(":")) throw new Error("Git 用户名不能包含冒号。");
+  if (!password) throw new Error("Git 密码或访问令牌不能为空。");
+  const raw = `${user}:${password}`;
+  if (encoder.encode(raw).byteLength > 8192) {
+    throw new Error("Git 登录凭据过长。");
+  }
+  return `Basic ${base64Utf8(raw)}`;
+}
 
 export function buildGitHubBasicAuthorization(token?: string): string | null {
   const value = token?.trim();
@@ -72,7 +107,7 @@ export function buildGitHubBasicAuthorization(token?: string): string | null {
   if (value.length > 4096 || /[^\x21-\x7e]/.test(value)) {
     throw new Error("GitHub Token 格式无效。");
   }
-  return `Basic ${btoa(`x-access-token:${value}`)}`;
+  return buildGitBasicAuthorization("x-access-token", value);
 }
 
 function emit(
@@ -216,37 +251,41 @@ async function* countedBody(
 
 function createSmartHttpClient(
   config: TransportConfig,
+  provider: "github" | "bydauto",
+  repositoryUrl: string,
   owner: string,
   repo: string,
   stats: SmartHttpStats,
   authorization: string | null,
   outerSignal?: AbortSignal
 ): HttpClient {
+  const repository = new URL(repositoryUrl);
   const expectedPrefix = `/${owner}/${repo}.git/`;
+  const providerLabel = provider === "bydauto" ? "bydauto-gitpub" : "GitHub";
 
   async function request(input: GitHttpRequest): Promise<GitHttpResponse> {
     const upstreamUrl = new URL(input.url);
     if (
-      upstreamUrl.protocol !== "https:" ||
-      upstreamUrl.hostname !== "github.com" ||
+      upstreamUrl.origin !== repository.origin ||
       !upstreamUrl.pathname.startsWith(expectedPrefix)
     ) {
-      throw new Error("Smart HTTP 只允许当前 GitHub 仓库。");
+      throw new Error(`Smart HTTP 只允许当前 ${providerLabel} 仓库。`);
     }
 
     let operation: string;
     let workerPath: string;
+    const workerBase = `api/git/smart-http/${provider}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
     if (upstreamUrl.pathname === `${expectedPrefix}info/refs`) {
       if (upstreamUrl.searchParams.get("service") !== "git-upload-pack") {
         throw new Error("Smart HTTP 只允许 git-upload-pack。");
       }
       operation = "info/refs";
-      workerPath = `api/git/smart-http/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/info/refs?service=git-upload-pack&repo=${encodeURIComponent(repo)}`;
+      workerPath = `${workerBase}/info/refs?service=git-upload-pack`;
     } else if (
       upstreamUrl.pathname === `${expectedPrefix}git-upload-pack`
     ) {
       operation = "git-upload-pack";
-      workerPath = `api/git/smart-http/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git-upload-pack?repo=${encodeURIComponent(repo)}`;
+      workerPath = `${workerBase}/git-upload-pack`;
     } else {
       throw new Error(`Smart HTTP 拒绝未支持的路径：${upstreamUrl.pathname}`);
     }
@@ -280,7 +319,10 @@ function createSmartHttpClient(
       cache: "no-store",
       signal: outerSignal || input.signal
     });
-    if (response.status === 401) {
+    if (
+      response.status === 401 &&
+      !response.headers.has("x-netfetch-upstream")
+    ) {
       window.dispatchEvent(new Event("netfetch:unauthorized"));
     }
     const responseHeaders: Record<string, string> = {};
@@ -297,7 +339,7 @@ function createSmartHttpClient(
           url: backendEndpoint(config, workerPath),
           route: "gateway",
           bytes,
-          label: `Git Smart HTTP · ${operation}`
+          label: `${providerLabel} Smart HTTP · ${operation}`
         });
       }),
       statusCode: response.status,
@@ -427,21 +469,26 @@ async function consumeUploadPackResponse(
   response: GitHttpResponse,
   writer: BundlePackWriter,
   onSideband: (text: string) => void,
+  providerLabel: string,
   signal?: AbortSignal
 ): Promise<void> {
   if (response.statusCode !== 200) {
     const preview = await readResponsePreview(response.body);
     throw new Error(
-      `GitHub Smart HTTP 返回 HTTP ${response.statusCode}${preview ? `：${preview.replace(/\s+/g, " ").slice(0, 180)}` : ""}`
+      `${providerLabel} Smart HTTP 返回 HTTP ${response.statusCode}${preview ? `：${preview.replace(/\s+/g, " ").slice(0, 180)}` : ""}`
     );
   }
   const contentType = (
     response.headers?.["content-type"] || ""
   ).toLowerCase();
   if (!contentType.startsWith("application/x-git-upload-pack-result")) {
-    throw new Error(`GitHub Smart HTTP 返回了异常的 Content-Type：${contentType || "无"}`);
+    throw new Error(
+      `${providerLabel} Smart HTTP 返回了异常的 Content-Type：${contentType || "无"}`
+    );
   }
-  if (!response.body) throw new Error("GitHub Smart HTTP 响应没有 Pack 内容。");
+  if (!response.body) {
+    throw new Error(`${providerLabel} Smart HTTP 响应没有 Pack 内容。`);
+  }
 
   let buffered: Uint8Array = new Uint8Array();
   for await (const incoming of response.body) {
@@ -473,17 +520,21 @@ async function consumeUploadPackResponse(
         if (text) onSideband(text);
       } else if (band === 3) {
         const text = decoder.decode(payload.subarray(1)).trim();
-        throw new Error(`GitHub upload-pack 错误：${text || "未知错误"}`);
+        throw new Error(
+          `${providerLabel} upload-pack 错误：${text || "未知错误"}`
+        );
       } else {
         const text = decoder.decode(payload).trim();
         if (text.startsWith("ERR ")) {
-          throw new Error(`GitHub upload-pack 错误：${text}`);
+          throw new Error(`${providerLabel} upload-pack 错误：${text}`);
         }
       }
     }
   }
   if (buffered.byteLength) {
-    throw new Error("GitHub Smart HTTP 响应包含不完整的 pkt-line。");
+    throw new Error(
+      `${providerLabel} Smart HTTP 响应包含不完整的 pkt-line。`
+    );
   }
 }
 
@@ -492,9 +543,25 @@ const BUNDLE_ROOT = "/bundles";
 export async function cloneGitBundleSmart(
   options: SmartGitBundleOptions
 ): Promise<SmartGitBundleResult> {
-  const parsed = parseGitUrl(options.url);
-  if (parsed.host !== "github.com" || parsed.segments.length !== 2) {
-    throw new Error("Smart HTTP Bundle 仅支持 GitHub 公开仓库。");
+  const provider = options.provider || "github";
+  const providerLabel = provider === "bydauto" ? "bydauto-gitpub" : "GitHub";
+  const parsed = parseGitUrl(
+    options.url,
+    provider === "bydauto"
+      ? {
+          allowInsecureHttp: true,
+          defaultOrigin: BYDAUTO_UPSTREAM_ORIGIN
+        }
+      : {}
+  );
+  if (provider === "github") {
+    if (parsed.host !== "github.com" || parsed.segments.length !== 2) {
+      throw new Error("GitHub 页面仅支持 github.com/owner/repo 仓库。");
+    }
+  } else if (!BYDAUTO_INPUT_HOSTS.has(parsed.host)) {
+    throw new Error(
+      "bydauto-gitpub 页面仅支持 gcyim.byd.com:9443 或 183.238.10.188:9443 的仓库地址。"
+    );
   }
   const owner = parsed.segments[0];
   const repo = parsed.repoName;
@@ -503,11 +570,31 @@ export async function cloneGitBundleSmart(
   const rootHandle = await getNetfetchOpfsRoot(true);
   const fs = new OpfsFs(rootHandle);
   const fsPromises = fs.promises;
-  const upstreamUrl = `https://github.com/${owner}/${repo}.git`;
+  const upstreamUrl =
+    provider === "bydauto"
+      ? `${BYDAUTO_UPSTREAM_ORIGIN}/${owner}/${repo}.git`
+      : `https://github.com/${owner}/${repo}.git`;
   const stats: SmartHttpStats = { requests: 0, responseBytes: 0 };
-  const authorization = buildGitHubBasicAuthorization(options.token);
+  let authorization: string | null;
+  if (provider === "bydauto") {
+    const username = options.username?.trim() || "";
+    const password = options.password || "";
+    if (Boolean(username) !== Boolean(password)) {
+      throw new Error(
+        "认证输入不完整：bydauto-gitpub 用户名和密码/访问令牌需要同时填写。"
+      );
+    }
+    authorization =
+      username && password
+        ? buildGitBasicAuthorization(username, password)
+        : null;
+  } else {
+    authorization = buildGitHubBasicAuthorization(options.token);
+  }
   const http = createSmartHttpClient(
     options.config,
+    provider,
+    upstreamUrl,
     owner,
     repo,
     stats,
@@ -548,7 +635,10 @@ export async function cloneGitBundleSmart(
   };
 
   try {
-    notify("refs", "GET info/refs：读取默认分支、目标分支与全部 Tag…");
+    notify(
+      "refs",
+      `GET info/refs：读取 ${providerLabel} 默认分支、目标分支与全部 Tag…`
+    );
     const serverRefs = await git.listServerRefs({
       http,
       url: upstreamUrl,
@@ -580,7 +670,9 @@ export async function cloneGitBundleSmart(
       (item) => item.ref === `refs/heads/${checkoutBranch}`
     );
     if (!selectedHead) {
-      throw new Error(`目标分支 ${checkoutBranch} 不存在于 GitHub refs 中。`);
+      throw new Error(
+        `目标分支 ${checkoutBranch} 不存在于 ${providerLabel} refs 中。`
+      );
     }
     if (!/^[a-f0-9]{40}$/i.test(selectedHead.oid)) {
       throw new Error("当前仅支持 SHA-1 Git 仓库。");
@@ -633,6 +725,7 @@ export async function cloneGitBundleSmart(
           sideband = text;
           notify("pack", "正在接收 Git Pack…");
         },
+        providerLabel,
         options.signal
       );
       notify("verify", "正在校验 Pack Trailer SHA-1…");
